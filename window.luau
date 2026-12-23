@@ -311,6 +311,19 @@ tern.route.link(function(link: any, cx: SessionContext)
 	local ok, pane = pcall(function()
 		local opts: any = { cwd = cwd }
 		if cmd ~= "" then opts.command = cmd end
+		if pending.reuse == true and pending.resuming then
+			local target = follow.target(cx, origin)
+			local idle = target and target.kind == "terminal" and target.at_prompt == true
+				and target.running == nil and target.busy ~= true and target.last == nil
+			if idle then
+				-- Create first so a failed launch never discards the selected shell.
+				local opened = cx.layout:split(target.pane, "right", opts)
+				if opened then cx.layout:close(target.pane) end
+				return opened
+			end
+			if placement == "tab" then return cx.layout:new_tab(opts) end
+			if target then return cx.layout:split(target.pane, placement, opts) end
+		end
 		if placement == "right" or placement == "down" then
 			local target = origin.pane
 			for _, sibling in cx.session:panes() do

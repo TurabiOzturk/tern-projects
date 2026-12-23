@@ -32,6 +32,11 @@ local function source(cx: any, panes: {any}, panel: any): any
 	return remembered or (if count == 1 then only else nil)
 end
 
+-- Resume uses the same work pane as the panel's folder.
+function M.target(cx: any, panel: any): any
+	return source(cx, cx.session:panes(), panel)
+end
+
 -- The pane a panel was opened or retargeted from, in case no focus was seen since a reload.
 function M.track(from: any)
 	if shell(from) then last[from.tab] = from.pane end

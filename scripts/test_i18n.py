@@ -524,19 +524,19 @@ check(cc_ref.query.text == "omp-astra --fast", "custom-command query preserved")
 check(cc_ref.title == "添加自定义命令", "custom-command title localized")
 check(find_picker_action(cc_ref, "save").label == "保存命令", "custom-command save button localized")
 
--- 7c. resume-placement picker preserves selected placement
+-- 7c. new-chat-placement picker preserves selected placement
 active_locale = "en"
 modules.panel.view(s, cx)
 s.picker = nil
-modules.panel.event(s, {ev = "action", id = "main", act = "resume-placement"}, cx)
+modules.panel.event(s, {ev = "action", id = "main", act = "new-chat-placement"}, cx)
 local pl_ref = s.picker
-check(pl_ref ~= nil and pl_ref.kind == "resume-placement", "resume-placement picker opened")
+check(pl_ref ~= nil and pl_ref.kind == "new-chat-placement", "new-chat-placement picker opened")
 pl_ref.selected = "right"
 active_locale = "zh-Hans"
 modules.panel.view(s, cx)
-check(pl_ref.selected == "right", "resume-placement selection preserved")
-check(pl_ref.title == "恢复对话位置", "resume-placement title localized")
-check(find_picker_item(pl_ref, "right").label == "向右分屏", "resume-placement item localized")
+check(pl_ref.selected == "right", "new-chat-placement selection preserved")
+check(pl_ref.title == "对话打开位置", "new-chat-placement title localized")
+check(find_picker_item(pl_ref, "right").label == "向右分屏", "new-chat-placement item localized")
 
 -- 7d. Confirmation dialogs (remote-forget and remove)
 active_locale = "en"

@@ -1,7 +1,7 @@
 --!strict
 -- `sources` is supplied by test_chat_launch.py; load production modules unchanged.
 local function fixture()
-	local f: any = {now = 100, pending = {}, claims = {}, links = {}, tabs = 0, splits = {}, files = {}, agents = {}, focused = 42}
+	local f: any = {now = 100, pending = {}, claims = {}, links = {}, tabs = 0, splits = {}, closed = {}, files = {}, agents = {}, focused = 42, hooks = {}}
 	local updates = {tern_executable = function() return "tern" end}
 	local fake: any = {
 		ui = {}, runtime = {os = "macos"},
@@ -9,8 +9,9 @@ local function fixture()
 		pane = {list = function() return {{pane = 42}} end},
 		kv = {get = function(key) return f.claims[key] end, set = function(key, value) f.claims[key] = value end},
 		now = function() return f.now * 1000 end,
+		getenv = function(name) return if name == "HOME" then "/home/test" else nil end,
 		timer = function() return {cancel = function() end} end,
-		on = function() end, command = function() end,
+		on = function(name, handler) f.hooks[name] = handler end, command = function() end,
 		fs = {exists = function(path) return f.files[path] ~= nil end, read = function(path) return f.files[path] end},
 		log = {error = function(message) error(message) end},
 		process = {run = function(argv, opts, cb) table.insert(f.pending, {argv = argv, opts = opts, cb = cb}) end},
@@ -29,8 +30,8 @@ local function fixture()
 			if path == "./lib/workspace-agents" then return load("lib/workspace-agents") end
 			if path == "../lib/updates" or path == "./lib/updates" or path == "./updates" then return updates end
 			if path == "./lib/fmt" or path == "../lib/fmt" then return {pct = function(v) return v end, unpct = function(v) return v end} end
-			-- The followed terminal folder and window sidebar stay inert here.
-			if path == "./lib/follow-cwd" then return {start = function() end, track = function() end} end
+			if path == "./lib/follow-cwd" then return load("lib/follow-cwd") end
+			-- The window sidebar stays inert here.
 			if path == "./lib/live-agents" then return {start = function() end} end
 			if path == "./lib/sidebar" then return {start = function() end, toggle = function() end, show = function() end, hide = function() end} end
 			return {}
@@ -45,14 +46,16 @@ local function fixture()
 		session = {
 			panes = function() return f.panes or {{pane = 42, block = "tern-projects.panel", tab = 1}} end,
 			focused = function() return f.focused end,
+			event = function() end,
 		},
 		hosts = {current = function() return {kind = "local"} end},
 		settings = {get = function() return f.agents end, keybinds = function() return {} end, bind = function() end},
 		layout = {
 			new_tab = function(_, opts) f.tabs += 1; f.tab_opts = opts; return 70 end,
+			close = function(_, pane) table.insert(f.closed, pane) end,
 			split = function(_, target, dir, opts)
 				table.insert(f.splits, {target = target, dir = dir, opts = opts})
-				return 80
+				return if f.layout_failure then nil else 80
 			end,
 		},
 	}
@@ -69,13 +72,17 @@ local function fixture()
 		f.state.pending_plan = {cwd = "/project", command = ""}
 		panel.event(f.state, {ev = "action", act = "confirm", value = "launch-accept"}, cx)
 	end
-	f.choose = function(placement) fake.kv.set("resume-placement:v1", placement) end
+	f.focus = function(pane)
+		f.focused = pane
+		f.hooks.focus({pane = pane}, cx)
+	end
 	f.choose_new = function(placement) fake.kv.set("new-chat-placement:v1", placement) end
-	f.resume = function()
-		f.state.rows = {chat = {kind = "session", ref = {
+	f.resume = function(action)
+		f.state.rows = {chat = {kind = "session", ref = f.chat or {
 			cwd = "/work", resume = {kind = "tab", command = 'codex resume "my session"'},
 		}}}
-		panel.event(f.state, {ev = "activate", id = "main.rows", item = "chat"}, cx)
+		if action then panel.event(f.state, {ev = "action", act = action, value = "chat"}, cx)
+		else panel.event(f.state, {ev = "activate", id = "main.rows", item = "chat"}, cx) end
 	end
 	f.argv = function() return assert(f.pending[1], "Expected pending CLI request").argv end
 	f.reply = function(status, value)
@@ -112,7 +119,6 @@ expired.receive()
 assert(expired.tabs == 0, "Fallback authorization must expire ten seconds after CLI failure")
 
 local successful = fixture()
-successful.choose("split")
 successful.start()
 successful.reply(0, {sessions = {{id = 7, tabs = {{blocks = {{id = 42}}}}}}})
 assert(successful.argv()[2] == "new" and successful.argv()[3] == "tab", "New chat ignores the Resume preference")
@@ -159,69 +165,118 @@ assert(#new_window.pending == 1 and request.argv[2] == "-e" and request.argv[3] 
 new_window.receive()
 assert(#new_window.pending == 1 and new_window.tabs == 0 and #new_window.splits == 0, "New window must not open another pane or accept replay")
 
-local function resolve_resume(f)
-	f.resume()
-	f.reply(0, {sessions = {{id = 7, tabs = {
-		{blocks = {{id = 99, program = "shell"}}},
-		{blocks = {{id = 42, program = "tern-projects.panel"}, {id = 9, program = "shell"}}},
-	}}}})
-	f.files["/config/settings.json"] = {agents = {auto_acp = true}}
-	f.reply(0, "/config/plugins\n")
-	return f.argv()
+for _, direction in {"right", "down"} do
+	local resumed = fixture()
+	resumed.choose_new(direction)
+	resumed.panes = {
+		{pane = 42, block = "tern-projects.panel", kind = "plugin", tab = 1},
+		{pane = 9, kind = "agent", tab = 1},
+	}
+	resumed.focus(9)
+	resumed.focus(42)
+	resumed.agents = {auto_acp = true}
+	resumed.resume()
+	assert(#resumed.pending == 0, "Normal Resume resolves the selected pane in its own window")
+	resumed.receive()
+	local split = resumed.splits[1]
+	assert(resumed.tabs == 0 and #resumed.splits == 1 and split.target == 9 and split.dir == direction, "Resume honors the New chat split preference")
+	assert(split.opts.cwd == "/work" and split.opts.command == 'tern acp codex --resume "my session"', "Resume preserves cwd and current ACP preferences")
+	assert(#resumed.closed == 0, "Resume must not close an agent")
+	resumed.receive()
+	assert(#resumed.splits == 1, "Resume cannot replay a consumed claim")
 end
 
-local default = fixture()
-local tab = resolve_resume(default)
-assert(tab[2] == "new" and tab[3] == "tab" and tab[4] == "7", "Resume defaults to a new tab in the origin session")
-assert(tab[11] == 'tern acp codex --resume "my session"', "Tabbed Resume still resolves ACP")
-default.reply(1, "")
-default.receive()
-assert(default.tabs == 1 and #default.splits == 0 and default.tab_opts.cwd == "/work", "Default Resume fallback still opens a tab in the requested directory")
-
-local resumed = fixture()
-resumed.choose("split")
-resumed.choose_new("window")
-local split = resolve_resume(resumed)
-assert(split[2] == "split" and split[3] == "7/9" and split[4] == "right", "The previous 'split' Resume preference still opens a right split in the origin tab")
-assert(split[8] == "/work" and split[11] == 'tern acp codex --resume "my session"', "Split Resume keeps cwd and quoted ACP command")
-resumed.reply(0, {block = 80})
-assert(#resumed.links == 0 and resumed.argv()[2] == "focus" and resumed.argv()[3] == "7/80", "Successful Resume focuses only the new split")
-
-local down = fixture()
-down.choose("down")
-down.choose_new("tab")
-local below = resolve_resume(down)
-assert(below[2] == "split" and below[3] == "7/9" and below[4] == "down", "Resume can split down independently of New chat")
-down.reply(1, "")
-down.receive()
-assert(#down.splits == 1 and down.splits[1].dir == "down", "The Resume fallback keeps Split down")
+local tabbed = fixture()
+tabbed.choose_new("tab")
+tabbed.resume()
+tabbed.receive()
+assert(tabbed.tabs == 1 and #tabbed.splits == 0, "Resume without an idle terminal honors New tab")
 
 local resume_window = fixture()
-resume_window.choose("window")
+resume_window.choose_new("window")
 resume_window.agents = {auto_acp = true}
 resume_window.resume()
 assert(#resume_window.pending == 0, "Resume to a new window does not use the daemon")
 resume_window.receive()
 local desktop = resume_window.pending[1]
-assert(#resume_window.pending == 1 and desktop.argv[2] == "-e" and desktop.argv[3] == 'tern acp codex --resume "my session"' and desktop.opts.cwd == "/work", "Resume to a new window preserves cwd and the current ACP preference")
+assert(#resume_window.pending == 1 and desktop.argv[2] == "-e" and desktop.argv[3] == 'tern acp codex --resume "my session"' and desktop.opts.cwd == "/work", "Resume to a new window preserves cwd and ACP")
 resume_window.receive()
-assert(#resume_window.pending == 1 and resume_window.tabs == 0 and #resume_window.splits == 0, "Resume to a window creates no extra panes and does not allow replay")
+assert(#resume_window.pending == 1 and resume_window.tabs == 0 and #resume_window.splits == 0, "New window rejects replay")
 
-for _, sibling in {false, true} do
-	local fallback = fixture()
-	fallback.choose("split")
-	fallback.agents = {auto_acp = true}
-	if sibling then
-		fallback.panes = {{pane = 99, tab = 2}, {pane = 42, block = "tern-projects.panel", tab = 1}, {pane = 9, tab = 1}}
-	end
-	fallback.resume()
-	fallback.choose("tab")
-	fallback.reply(1, "")
-	fallback.receive()
-	local placed = fallback.splits[1]
-	assert(fallback.tabs == 0 and #fallback.splits == 1, "Resume fallback keeps the placement chosen when the action ran")
-	assert(placed.dir == "right" and placed.target == (if sibling then 9 else 42), "Resume fallback never splits another tab")
-	assert(placed.opts.cwd == "/work" and placed.opts.command == 'tern acp codex --resume "my session"', "Resume fallback keeps cwd and resolves the window ACP preference")
+for _, state in {
+	{kind = "terminal", at_prompt = true, replace = true},
+	{kind = "terminal", at_prompt = true, busy = true, replace = false},
+	{kind = "terminal", at_prompt = true, running = {line = "build", ms = 1}, replace = false},
+	{kind = "terminal", at_prompt = true, last = {line = "job &", status = 0}, replace = false},
+	{kind = "agent", at_prompt = true, replace = false},
+	{kind = "terminal", replace = false},
+} do
+	local current = fixture()
+	current.choose_new("down")
+	current.agents = {auto_acp = true}
+	current.panes = {
+		{pane = 42, block = "tern-projects.panel", kind = "plugin", tab = 1},
+		{pane = 99, kind = "terminal", at_prompt = true, tab = 2},
+		{pane = 9, kind = "agent", tab = 1},
+		{pane = 10, kind = state.kind, at_prompt = state.at_prompt, busy = state.busy, running = state.running, last = state.last, tab = 1},
+	}
+	current.focus(10)
+	current.focus(42)
+	current.resume()
+	assert(#current.pending == 0 and #current.links == 1, "Resume targets the selected work pane through its window")
+	current.receive()
+	local placed = current.splits[1]
+	assert(current.tabs == 0 and #current.splits == 1 and placed.target == 10, "Resume uses the last selected split, never the first sibling or another tab")
+	assert(placed.opts.cwd == "/work" and placed.opts.command == 'tern acp codex --resume "my session"', "Selected-pane Resume preserves cwd and ACP")
+	assert(#current.closed == (if state.replace then 1 else 0), "Only a confirmed idle shell may be replaced")
+	if state.replace then assert(current.closed[1] == 10, "Only the chosen idle shell closes")
+	else assert(placed.dir == "down", "Occupied panes use the configured split direction") end
+	current.receive()
+	assert(#current.splits == 1, "Selected-pane Resume rejects replay")
 end
 
-print("Chat launch regressions passed: fallback authorization, four Resume placements and four New chat placements")
+local failed = fixture()
+failed.panes = {
+	{pane = 42, block = "tern-projects.panel", kind = "plugin", tab = 1},
+	{pane = 10, kind = "terminal", at_prompt = true, tab = 1},
+}
+failed.layout_failure = true
+failed.resume()
+failed.receive()
+assert(#failed.closed == 0, "An idle shell survives a failed replacement launch")
+
+local unknown = fixture()
+unknown.choose_new("right")
+unknown.panes = {
+	{pane = 42, block = "tern-projects.panel", kind = "plugin", tab = 1},
+	{pane = 9, kind = "terminal", at_prompt = true, tab = 1},
+	{pane = 10, kind = "terminal", at_prompt = true, tab = 1},
+}
+unknown.resume()
+unknown.receive()
+assert(#unknown.closed == 0 and unknown.tabs == 0 and #unknown.splits == 1, "Unknown focus never replaces an arbitrary idle shell")
+
+local explicit = fixture()
+explicit.choose_new("down")
+explicit.panes = {
+	{pane = 42, block = "tern-projects.panel", kind = "plugin", tab = 1},
+	{pane = 10, kind = "terminal", at_prompt = true, tab = 1},
+}
+explicit.focus(10)
+explicit.focus(42)
+explicit.resume("resume-tab")
+explicit.reply(0, {sessions = {{id = 7, tabs = {{blocks = {{id = 42}, {id = 10}}}}}}})
+explicit.reply(0, "/config/plugins\n")
+assert(explicit.argv()[2] == "new" and explicit.argv()[3] == "tab", "Open in new tab overrides Split down and bypasses idle-pane reuse")
+explicit.reply(1, "")
+explicit.receive()
+assert(explicit.tabs == 1 and #explicit.closed == 0 and #explicit.splits == 0, "Explicit New tab keeps its destination even on CLI fallback")
+
+local remote = fixture()
+remote.choose_new("down")
+remote.chat = {host = "remote", resume = {kind = "remote", ssh = "ssh -t server agent"}}
+remote.resume()
+remote.receive()
+assert(remote.tabs == 0 and #remote.splits == 1 and remote.splits[1].dir == "down", "SSH Resume honors the same chat placement")
+
+print("Chat launch regressions passed: shared placement, selected-pane safety, explicit New tab, SSH, authorization, expiry and replay")

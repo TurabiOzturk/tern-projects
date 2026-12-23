@@ -612,8 +612,7 @@
       "filter_btn": "筛选",
       "no_project_filter": "不按项目筛选",
       "placement_save_failed": "无法保存对话打开位置",
-      "placement_resume_title": "恢复对话位置",
-      "placement_new_title": "新建对话打开位置",
+      "placement_new_title": "对话打开位置",
       "placement_local_detail": "仅限本地桌面"
     },
     "harness": {
@@ -719,6 +718,7 @@
     },
     "menu": {
       "resume": "恢复对话",
+      "resume_tab": "在新标签页中打开",
       "preview": "预览对话",
       "copy_resume_command": "复制恢复命令",
       "copy_chat_id": "复制对话 ID",
@@ -841,14 +841,12 @@
       "sec_panel_controls": "面板快捷键",
       "custom_commands_desc_some": "{count}，可用于“选择工具新建对话…”和“默认工具”。",
       "custom_commands_desc_none": "添加命名命令（如 omp-astra），会出现在“选择工具新建对话…”中并可设为默认。",
-      "open_new_chats_in_desc": "用于“新建对话”和“选择工具新建对话…”。",
+      "open_new_chats_in_desc": "用于新建和恢复对话。恢复时优先使用所选的空闲终端窗格。",
       "harness_icons": "图标样式",
       "harness_icons_desc": "为各工具图标着色。",
       "color": "彩色",
       "neutral": "单色",
       "monochrome": "单色",
-      "resume_chats": "恢复对话位置",
-      "resume_chats_desc": "选择已有对话的打开位置。",
       "archived_desc_some": "{count}已从列表和搜索中隐藏。",
       "archived_desc_none": "已归档对话会从列表和搜索中隐藏。",
       "ignored_desc_some": "{count}及其子目录已从列表和搜索中隐藏。",

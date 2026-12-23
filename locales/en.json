@@ -612,8 +612,7 @@
       "filter_btn": "Filter",
       "no_project_filter": "No project filter",
       "placement_save_failed": "Could not save chat placement",
-      "placement_resume_title": "Resume chats in",
-      "placement_new_title": "Open new chats in",
+      "placement_new_title": "Open chats in",
       "placement_local_detail": "On the local desktop"
     },
     "harness": {
@@ -719,6 +718,7 @@
     },
     "menu": {
       "resume": "Resume",
+      "resume_tab": "Open in new tab",
       "preview": "Preview",
       "copy_resume_command": "Copy resume command",
       "copy_chat_id": "Copy chat ID",
@@ -841,14 +841,12 @@
       "sec_panel_controls": "Panel controls",
       "custom_commands_desc_some": "{count} available in New chat with… and Default harness.",
       "custom_commands_desc_none": "Add named commands like omp-astra. They appear in New chat with… and can be the default.",
-      "open_new_chats_in_desc": "Used by New chat and New chat with…",
+      "open_new_chats_in_desc": "Used by new and resumed chats. Resume reuses a selected idle terminal first.",
       "harness_icons": "Harness icons",
       "harness_icons_desc": "Tints each harness glyph.",
       "color": "Color",
       "neutral": "Neutral",
       "monochrome": "Monochrome",
-      "resume_chats": "Resume chats",
-      "resume_chats_desc": "Where to open an existing chat.",
       "archived_desc_some": "{count} hidden from lists and search.",
       "archived_desc_none": "Archived chats are hidden from lists and search.",
       "ignored_desc_some": "{count} and subfolders hidden from lists and search.",

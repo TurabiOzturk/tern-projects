@@ -2,6 +2,11 @@
 
  All notable changes to `tern-projects` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- Resume honors the chat placement setting and reuses the selected idle split without interrupting active agents; right-click a chat to explicitly open a new tab.
+
 ## [0.2.28] — 2026-12-23
 
 ### Added

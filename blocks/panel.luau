@@ -706,7 +706,6 @@ local function follow_cwd(s: any, cwd: any): boolean
 end
 local PLACEMENT_KEYS = {
 	["new-chat-placement"] = "new-chat-placement:v1",
-	["resume-placement"] = "resume-placement:v1",
 }
 type ChatPlacement = chat_launch.Placement | "window"
 local function placement_label(placement: ChatPlacement): string
@@ -723,23 +722,20 @@ local function placement_items(): {any}
 		{id = "window", label = placement_label("window"), detail = i18n.t("panel.picker.placement_local_detail", "On the local desktop")},
 	}
 end
-local function chat_placement(kind: string): ChatPlacement
-	local ok, value = pcall(tern.kv.get, PLACEMENT_KEYS[kind])
-	if ok then
-		if value == "right" or value == "down" or value == "window" then return value end
-		-- The previous Resume setting stored right splits as "split".
-		if kind == "resume-placement" and value == "split" then return "right" end
-	end
+local function chat_placement(): ChatPlacement
+	local ok, value = pcall(tern.kv.get, PLACEMENT_KEYS["new-chat-placement"])
+	if ok and (value == "tab" or value == "right" or value == "down" or value == "window") then return value end
 	return "tab"
 end
-local function open_chat(s: any, cwd: string, command: string, resuming: boolean)
+local function open_chat(s: any, cwd: string, command: string, resuming: boolean, override: ChatPlacement?)
 	if not live(s) then return end
 	if cwd == "" or string.find(cwd, "[%z\r\n]") or string.find(command, "[%z\r\n]") then
 		toast(s, "error", i18n.t("window.toast.invalid_launch", "Invalid chat launch"), i18n.t("panel.launch.invalid_body", "The working directory or command is missing or invalid."))
 		return
 	end
 	clear_launch_claim(s)
-	local placement = chat_placement(if resuming then "resume-placement" else "new-chat-placement")
+	local placement = override or chat_placement()
+	local reuse = resuming and override == nil and placement ~= "window"
 	local function open_in_window()
 		if not live(s) then return end
 		-- A CLI attempt may have timed out; authorize the window with a fresh lifetime.
@@ -749,7 +745,7 @@ local function open_chat(s: any, cwd: string, command: string, resuming: boolean
 		local nonce = tostring(created) .. "-" .. tostring(tern.now()) .. "-" .. tostring(s.cx.pane) .. "-" .. tostring(launch_nonce)
 		local key = "launch:" .. nonce
 		local ok, err = pcall(tern.kv.set, key, {
-			pane = s.cx.pane, cwd = cwd, command = command, placement = placement, resuming = resuming, created = created,
+			pane = s.cx.pane, cwd = cwd, command = command, placement = placement, resuming = resuming, reuse = reuse, created = created,
 		})
 		if not ok then s.error = i18n.t("panel.launch.auth_failed", "Cannot authorize chat launch: {err}", { err = tostring(err) }); s.cx:render(); return end
 		local claim: any = {key = key}
@@ -760,7 +756,7 @@ local function open_chat(s: any, cwd: string, command: string, resuming: boolean
 		local opened, failure = pcall(function() s.cx:open("tern-projects://launch?n=" .. fmt.pct(nonce)) end)
 		if not opened then clear_launch_claim(s); s.error = i18n.t("panel.launch.open_link_failed", "Cannot open chat launch: {err}", { err = tostring(failure) }); s.cx:render() end
 	end
-	if placement == "window" then open_in_window()
+	if placement == "window" or reuse then open_in_window()
 	else chat_launch.open(s.cx.pane, cwd, command, placement, resuming, function() return live(s) end, open_in_window) end
 end
 -- A custom OMP wrapper (for example `omp-astra`) selected as the default also
@@ -784,7 +780,7 @@ local function resume_command(s: any, chat: any): string?
 	end
 	return command
 end
-local function resume(s: any, chat: any)
+local function resume(s: any, chat: any, placement: ChatPlacement?)
 	local r = chat.resume
 	if not r then return end
 	if r.kind == "remote" then
@@ -792,7 +788,7 @@ local function resume(s: any, chat: any)
 		-- cds on the remote host and runs its own resume command.
 		if type(r.ssh) == "string" and r.ssh ~= "" then
 			local home = tern.getenv("HOME") or ""
-			open_chat(s, home, r.ssh, false)
+			open_chat(s, home, r.ssh, true, placement)
 		else
 			toast(s, "error", i18n.t("panel.resume.remote_failed", "Couldn't resume remote chat"), i18n.t("panel.resume.remote_missing", "The host or resume command is missing."))
 		end
@@ -802,7 +798,7 @@ local function resume(s: any, chat: any)
 			if result.status ~= 0 then toast(s, "error", i18n.t("panel.resume.failed", "Couldn't resume chat"), if result.stderr ~= "" then result.stderr else result.stdout) end
 		end)
 	elseif r.command and r.command ~= "" then
-		open_chat(s, chat.cwd or "", resume_command(s, chat) or r.command, true)
+		open_chat(s, chat.cwd or "", resume_command(s, chat) or r.command, true, placement)
 	end
 end
 -- A live agent pane already showing this chat (same folder and title).
@@ -1869,6 +1865,7 @@ local function menu_entries(s: any, key: string): {string}
 		local ids = {"resume", "copy-resume-command", "copy-chat-id", "-", if row.ref.pinned then "unpin" else "pin", "move-to-project…", if row.ref.archived then "restore" else "archive", "-", if s.mode == "search" then "search-options" else "panel-options"}
 		-- Remote stores and Antigravity history are read-only.
 		if not remote and row.ref.agent ~= "agy" then table.insert(ids, "-"); table.insert(ids, "delete-permanently…") end
+		if row.ref.resume and row.ref.resume.kind ~= "spawn" then table.insert(ids, 2, "resume-tab") end
 		if previewable(row.ref) then table.insert(ids, 2, "preview") end
 		if sv.pr_for_chat(s.prs, row.ref) then table.insert(ids, 2, "open-pr") end
 		return ids
@@ -1895,6 +1892,7 @@ local function menu_ids(s: any, key: string): {string}
 end
 local MENU_META: {[string]: any} = {
 	["resume"] = {key = "panel.menu.resume", label = "Resume", icon = "play", hint = {"enter"}},
+	["resume-tab"] = {key = "panel.menu.resume_tab", label = "Open in new tab", icon = "plus"},
 	["preview"] = {key = "panel.menu.preview", label = "Preview", icon = "eye"},
 	["copy-resume-command"] = {key = "panel.menu.copy_resume_command", label = "Copy resume command", icon = "copy", hint = {"ctrl", "y"}},
 	["copy-chat-id"] = {key = "panel.menu.copy_chat_id", label = "Copy chat ID", icon = "hash"},
@@ -2135,7 +2133,7 @@ end
 
 -- Actions ------------------------------------------------------------------------------------
 
-local SETTINGS = {"default", "custom-commands", "new-chat-placement", "icons", "resume-placement", "archived", "ignored", "refresh", "update-auto", "update-auto-install", "update-check", "update-install", "update-copy", "shortcut-projects", "shortcut-search", "shortcut-settings", "shortcut-new-chat", "shortcut-new-chat-with", "shortcut-open-chats", "shortcut-next-open-chat", "shortcut-prev-open-chat", "keyboard", "keyconfig"}
+local SETTINGS = {"default", "custom-commands", "new-chat-placement", "icons", "archived", "ignored", "refresh", "update-auto", "update-auto-install", "update-check", "update-install", "update-copy", "shortcut-projects", "shortcut-search", "shortcut-settings", "shortcut-new-chat", "shortcut-new-chat-with", "shortcut-open-chats", "shortcut-next-open-chat", "shortcut-prev-open-chat", "keyboard", "keyconfig"}
 local function update_busy(snapshot: any): boolean
 	return snapshot.status == "checking" or snapshot.status == "installing"
 end
@@ -2538,6 +2536,7 @@ local function confirm_action(s: any, id: string)
 end
 local function chat_action(s: any, act: string, chat: any)
 	if act == "resume" then resume(s, chat)
+	elseif act == "resume-tab" then resume(s, chat, "tab")
 	elseif act == "preview" then toggle_preview(s, chat)
 	elseif act == "copy-resume-command" then copy(s, chat.resume and chat.resume.command or "", i18n.t("panel.resume.what_resume_command", "resume command"))
 	elseif act == "copy-chat-id" then copy(s, chat.id or chat.uid, i18n.t("panel.resume.what_chat_id", "chat ID"))
@@ -2762,8 +2761,8 @@ action = function(s: any, act: string, value: string?)
 	elseif act == "custom-commands" then s.settings_focus = "custom-commands"; custom_commands_picker(s)
 	elseif PLACEMENT_KEYS[act] then
 		s.settings_focus = act
-		local placement = chat_placement(act)
-		open_picker(s, {kind = act, title = if act == "resume-placement" then i18n.t("panel.picker.placement_resume_title", "Resume chats in") else i18n.t("panel.picker.placement_new_title", "Open new chats in"), state = "ready", items = placement_items(), current = {placement}, selected = placement,
+		local placement = chat_placement()
+		open_picker(s, {kind = act, title = i18n.t("panel.picker.placement_new_title", "Open chats in"), state = "ready", items = placement_items(), current = {placement}, selected = placement,
 			actions = {{id = "close", label = i18n.t("common.cancel", "Cancel")}, {id = "choose", label = i18n.t("common.select", "Select"), keys = {"enter"}, primary = true}}})
 	elseif act == "icon-style" then
 		s.settings_focus = "icons"
@@ -2775,7 +2774,7 @@ action = function(s: any, act: string, value: string?)
 		end
 	elseif act == "archived" then s.settings_focus = "archived"; archived_picker(s)
 	elseif act == "ignored" then s.settings_focus = "ignored"; ignored_picker(s)
-	elseif act == "resume" or act == "preview" or act == "copy-resume-command" or act == "copy-chat-id" then
+	elseif act == "resume" or act == "resume-tab" or act == "preview" or act == "copy-resume-command" or act == "copy-chat-id" then
 		-- Native menus name the clicked row; the dock and shortcuts act on the selection.
 		local key = if value then fmt.unpct(value) else (s.sel or "")
 		-- A preview follows the selection, so previewing a clicked row selects it.
@@ -3329,8 +3328,8 @@ local function settings_view(s: any): any
 				if #custom_list > 0 then i18n.t("panel.settings.custom_commands_desc_some", "{count} available in New chat with… and Default harness.", { count = i18n.plural("panel.harness.command_count", #custom_list, "{count} command", "{count} commands") })
 				else i18n.t("panel.settings.custom_commands_desc_none", "Add named commands like omp-astra. They appear in New chat with… and can be the default."),
 				c.button(if #custom_list > 0 then i18n.t("common.manage", "Manage") else i18n.t("common.add_ellipsis", "Add…"), "custom-commands", {size = "sm", icon = "plus", focused = f == "custom-commands"})),
-			setting_row("new-chat-placement", f == "new-chat-placement", i18n.t("panel.picker.placement_new_title", "Open new chats in"), i18n.t("panel.settings.open_new_chats_in_desc", "Used by New chat and New chat with…"),
-				c.button(placement_label(chat_placement("new-chat-placement")), "new-chat-placement", {size = "sm", trailing = "chev", focused = f == "new-chat-placement"})),
+			setting_row("new-chat-placement", f == "new-chat-placement", i18n.t("panel.picker.placement_new_title", "Open chats in"), i18n.t("panel.settings.open_new_chats_in_desc", "Used by new and resumed chats. Resume reuses a selected idle terminal first."),
+				c.button(placement_label(chat_placement()), "new-chat-placement", {size = "sm", trailing = "chev", focused = f == "new-chat-placement"})),
 		}),
 		ui.el("div", {class = "tp-sec-t", text = i18n.t("panel.settings.sec_appearance", "Appearance")}),
 		ui.el("div", {class = "tp-card"}, {
@@ -3339,8 +3338,6 @@ local function settings_view(s: any): any
 		}),
 		ui.el("div", {class = "tp-sec-t", text = i18n.t("panel.settings.sec_chats", "Chats")}),
 		ui.el("div", {class = "tp-card"}, {
-			setting_row("resume-placement", f == "resume-placement", i18n.t("panel.settings.resume_chats", "Resume chats"), i18n.t("panel.settings.resume_chats_desc", "Where to open an existing chat."),
-				c.button(placement_label(chat_placement("resume-placement")), "resume-placement", {size = "sm", trailing = "chev", focused = f == "resume-placement"})),
 			setting_row("archived", f == "archived", i18n.t("panel.archived.title", "Archived chats"), if archived and archived > 0 then i18n.t("panel.settings.archived_desc_some", "{count} hidden from lists and search.", { count = i18n.plural("panel.bar.chat_count", archived, "{count} chat", "{count} chats") }) else i18n.t("panel.settings.archived_desc_none", "Archived chats are hidden from lists and search."),
 				c.button(i18n.t("common.view", "View"), "archived", {size = "sm", focused = f == "archived"})),
 			setting_row("ignored", f == "ignored", i18n.t("panel.ignored.title", "Ignored source folders"),
@@ -3576,8 +3573,8 @@ function builders.refresh_picker_locale(s: any, p: any)
 		p.noun = i18n.t("panel.launch.target_noun", "targets")
 		p.items = items
 		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.cancel", "Cancel"), keys = {"esc"}}, {id = "choose", label = if data.choose then i18n.t("panel.launch.choose_harness", "Choose harness") else i18n.t("panel.launch.start_chat", "Start chat"), keys = {"enter"}, primary = true}})
-	elseif kind == "resume-placement" or kind == "new-chat-placement" then
-		p.title = if kind == "resume-placement" then i18n.t("panel.picker.placement_resume_title", "Resume chats in") else i18n.t("panel.picker.placement_new_title", "Open new chats in")
+	elseif kind == "new-chat-placement" then
+		p.title = i18n.t("panel.picker.placement_new_title", "Open chats in")
 		p.items = placement_items()
 		builders.sync_picker_actions(p, {{id = "close", label = i18n.t("common.cancel", "Cancel")}, {id = "choose", label = i18n.t("common.select", "Select"), keys = {"enter"}, primary = true}})
 	end

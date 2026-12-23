@@ -88,7 +88,11 @@ end
 local opened, runs = {}, {}
 modules.cli.run = function(args, _, cb) table.insert(runs, args); if cb then cb({}) end end
 local renders = 0
-local cx = {pane = 1, render = function() renders += 1 end, frame = function() end, toast = function() end, open = function(_, url) table.insert(opened, url) end, copy = function() end}
+local cx = {pane = 1, render = function() renders += 1 end, frame = function() end, toast = function() end, open = function(_, url)
+    table.insert(opened, url)
+    local nonce = string.match(url, "^tern%-projects://launch%?n=(.+)$")
+    if nonce then table.insert(launched, kv["launch:" .. modules.fmt.unpct(nonce)]) end
+end, copy = function() end}
 local function action(s, act, value)
     panel.event(s, {ev = "action", act = act, value = value}, cx)
 end
